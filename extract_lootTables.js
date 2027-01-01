@@ -10,6 +10,65 @@ function removeNamespace (name) {
   return name
 }
 
+function conditionRandomChance (condition) {
+  if (condition.type === 'minecraft:random_chance' && typeof condition.chance === 'number') {
+    return condition.chance
+  }
+  if (condition.type === 'minecraft:random_chance_with_looting' && typeof condition.chance === 'number') {
+    return condition.chance
+  }
+  if (condition.type === 'minecraft:random_chance_with_enchanted_bonus') {
+    return typeof condition.unenchanted_chance === 'number' ? condition.unenchanted_chance : 1
+  }
+  if (condition.type === 'minecraft:table_bonus' && Array.isArray(condition.chances) && typeof condition.chances[0] === 'number') {
+    return condition.chances[0]
+  }
+  return 1
+}
+
+function dropConditionChance (drop) {
+  let chance = 1
+  for (const condition of drop.conditions || []) {
+    chance *= conditionRandomChance(condition)
+  }
+  return chance
+}
+
+function estimateExtractedDropChance (drop) {
+  if (drop.entryType === 'minecraft:group' || drop.entryType === 'minecraft:sequence') {
+    return dropConditionChance(drop)
+  }
+
+  if (drop.entryType === 'minecraft:alternatives') {
+    let reachProbability = 1
+    const selfIndex = drop.siblings.indexOf(drop)
+    const limit = selfIndex === -1 ? 0 : selfIndex
+    for (let i = 0; i < limit; i++) {
+      const prev = drop.siblings[i]
+      if (prev.entryType !== 'minecraft:alternatives') continue
+      if (prev.requiresSilkTouch()) continue
+      if (prev.getRequiredBlockAge() !== drop.getRequiredBlockAge()) continue
+      const prevChance = dropConditionChance(prev)
+      if (prevChance < 1) {
+        reachProbability *= (1 - prevChance)
+      }
+    }
+    return Number((reachProbability * dropConditionChance(drop)).toFixed(6))
+  }
+
+  const weightedSiblings = (drop.siblings || []).filter(sib => sib.entryType === drop.entryType)
+  if (weightedSiblings.length <= 1) {
+    return dropConditionChance(drop)
+  }
+  const myWeight = Math.floor(drop.weight)
+  let totalWeight = 0
+  for (const sib of weightedSiblings) {
+    totalWeight += Math.floor(sib.weight)
+  }
+  const individualChance = totalWeight > 0 ? (myWeight / totalWeight) : 1
+  return individualChance * dropConditionChance(drop)
+}
+
 function extractBlockTable (lootData, lootTable, name) {
   const obj = {}
   obj.block = removeNamespace(name)
@@ -45,7 +104,7 @@ function extractTable (obj, lootTable) {
     obj.drops.push(dropInfo)
 
     dropInfo.item = removeNamespace(drop.itemType)
-    dropInfo.dropChance = drop.estimateDropChance()
+    dropInfo.dropChance = obj.block !== undefined ? estimateExtractedDropChance(drop) : drop.estimateDropChance()
     dropInfo.stackSizeRange = drop.getStackSizeRange()
 
     if (obj.block !== undefined) {
@@ -90,13 +149,22 @@ function handle (dataFolder, mcDataFolder, version) {
   console.log(`Version ${version} finished. (${entryCount} entries processed)`)
 }
 
-if (process.argv.length !== 5) {
-  console.log('Usage: node extract_lootTables.js <version1,version2,...> <extractedDataFolder> <mcDataFolder>')
-  process.exit(1)
+if (require.main === module) {
+  if (process.argv.length !== 5) {
+    console.log('Usage: node extract_lootTables.js <version1,version2,...> <extractedDataFolder> <mcDataFolder>')
+    process.exit(1)
+  }
+
+  const versions = process.argv[2].split(',')
+  const dataFolder = path.resolve(process.argv[3])
+  const mcDataFolder = path.resolve(process.argv[4])
+
+  for (const version of versions) handle(dataFolder, mcDataFolder, version)
 }
 
-const versions = process.argv[2].split(',')
-const dataFolder = path.resolve(process.argv[3])
-const mcDataFolder = path.resolve(process.argv[4])
-
-for (const version of versions) handle(dataFolder, mcDataFolder, version)
+module.exports = {
+  extractBlockTable,
+  extractEntityTable,
+  extractTable,
+  estimateExtractedDropChance
+}
