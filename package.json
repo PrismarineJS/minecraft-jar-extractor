@@ -4,7 +4,7 @@
   "description": "Extract structured data from the minecraft jar",
   "main": "protocol_extractor.js",
   "scripts": {
-    "test": "npm run lint",
+    "test": "npm run lint && node test/extract_lootTables.test.js",
     "lint": "standard",
     "fix": "standard --fix"
   },
